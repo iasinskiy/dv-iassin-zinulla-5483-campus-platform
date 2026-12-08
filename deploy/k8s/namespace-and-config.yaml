@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dv-iassin-zinulla-5483
+  labels:
+    app.kubernetes.io/part-of: dv-iassin-zinulla-5483-bike-sharing
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bike-sharing-config
+  namespace: dv-iassin-zinulla-5483
+data:
+  APP_NAME: "dv-iassin-zinulla-5483-bike-sharing"
+  APP_OWNER: "Zinulla Iassin (5483)"
+  APP_VERSION: "0.2.0"
+  STORAGE_BACKEND: "local"
+  BUCKET: "/app/data/uploads"
+  LOG_LEVEL: "INFO"
+  LOG_FORMAT: "json"
+  PASSWORD_MIN_LENGTH: "15"
+  BACKUP_BUCKET: "dv-iassin-zinulla-5483-mysql-backups"
+  BACKUP_RETENTION_DAYS: "14"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: bike-sharing-secrets
+  namespace: dv-iassin-zinulla-5483
+type: Opaque
+stringData:
+  SECRET_KEY: "replace-in-cluster-with-strong-48-char-secret-key"
+  DB_PASSWORD: "Replace-In-Cluster-Str0ng!2026"
+  MYSQL_ROOT_PASSWORD: "Replace-In-Cluster-R00t!2026"
+  DB_URL: "mysql+pymysql://app_rw:Replace-In-Cluster-Str0ng!2026@mysql:3306/campus"
