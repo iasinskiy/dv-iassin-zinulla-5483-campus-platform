@@ -14,10 +14,10 @@ provider "aws" {
 
   default_tags {
     tags = {
-      Project     = var.prefix
-      Domain      = "bike-sharing"
-      Owner       = "Zinulla Iassin (5483)"
-      ManagedBy   = "terraform"
+      Project   = var.prefix
+      Domain    = "bike-sharing"
+      Owner     = "Zinulla Iassin (5483)"
+      ManagedBy = "terraform"
     }
   }
 }
