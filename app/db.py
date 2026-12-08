@@ -1,4 +1,4 @@
-"""Database access with SQLAlchemy 2.x (PostgreSQL or MySQL; SQLite only for tests)."""
+"""Database access with SQLAlchemy 2.x (MySQL or PostgreSQL; SQLite only for tests)."""
 
 from datetime import UTC, datetime
 
@@ -17,6 +17,8 @@ class Item(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
+    station: Mapped[str] = mapped_column(String(120), default="Main Campus Hub")
+    status: Mapped[str] = mapped_column(String(32), default="available")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None))
     attachment_key: Mapped[str | None] = mapped_column(String(300), nullable=True)
     attachment_name: Mapped[str | None] = mapped_column(String(200), nullable=True)

@@ -57,7 +57,7 @@ def load_settings() -> Settings:
 
     db_url = env("DB_URL") or ""
     if not db_url:
-        raise ConfigError("DB_URL is required, e.g. postgresql+psycopg://app_rw:${DB_PASSWORD}@db:5432/campus")
+        raise ConfigError("DB_URL is required, e.g. mysql+pymysql://app_rw:${DB_PASSWORD}@mysql:3306/campus")
     if "${DB_PASSWORD}" in db_url:
         password = env("DB_PASSWORD")
         if not password:
@@ -74,8 +74,8 @@ def load_settings() -> Settings:
         raise ConfigError(f"BUCKET is required for STORAGE_BACKEND={backend}")
 
     return Settings(
-        app_name=env("APP_NAME", "campus-app"),
-        app_owner=env("APP_OWNER", "unknown student"),
+        app_name=env("APP_NAME", "dv-iassin-zinulla-5483-bike-sharing"),
+        app_owner=env("APP_OWNER", "Zinulla Iassin (5483)"),
         app_version=env("APP_VERSION", "dev"),
         git_sha=env("GIT_SHA", ""),
         db_url=db_url,
@@ -85,5 +85,5 @@ def load_settings() -> Settings:
         secret_key=secret_key,
         log_level=(env("LOG_LEVEL", "INFO") or "INFO").upper(),
         log_format=(env("LOG_FORMAT", "json") or "json").lower(),
-        password_min_length=int(env("PASSWORD_MIN_LENGTH", "12") or 12),
+        password_min_length=int(env("PASSWORD_MIN_LENGTH", "15") or 15),
     )

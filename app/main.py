@@ -1,4 +1,4 @@
-"""campus-app HTTP API (FastAPI)."""
+"""campus-app HTTP API (FastAPI) — Bike Sharing domain."""
 
 import html
 import logging
@@ -28,6 +28,8 @@ HOSTNAME = socket.gethostname()
 class ItemIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=5000)
+    station: str = Field(default="Main Campus Hub", max_length=120)
+    status: str = Field(default="available", pattern="^(available|rented|maintenance)$")
 
 
 class ItemOut(ItemIn):
@@ -45,6 +47,8 @@ def to_out(item: Item) -> ItemOut:
         id=item.id,
         title=item.title,
         description=item.description,
+        station=item.station,
+        status=item.status,
         created_at=item.created_at.isoformat(),
         attachment_name=item.attachment_name,
     )
@@ -107,6 +111,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return (
             f"<!doctype html><title>{html.escape(settings.app_name)}</title>"
             f"<h1>{html.escape(settings.app_name)}</h1>"
+            f"<p>Domain: Bike Sharing Campus Platform (<code>dv-iassin-zinulla-5483</code>)</p>"
             f"<p>Owner: <b>{html.escape(settings.app_owner)}</b></p>"
             f"<p>Version {html.escape(settings.app_version)} · served by {html.escape(HOSTNAME)}</p>"
         )
@@ -115,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def info():
         return {
             "app": settings.app_name,
+            "domain": "bike-sharing",
             "owner": settings.app_owner,
             "version": settings.app_version,
             "git_sha": settings.git_sha,
@@ -151,7 +157,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/items", response_model=ItemOut, status_code=201)
     def create_item(body: ItemIn):
         with db.session() as s:
-            item = Item(title=body.title, description=body.description)
+            item = Item(title=body.title, description=body.description, station=body.station, status=body.status)
             s.add(item)
             s.commit()
             app.state.analytics.record("create", item.id)
@@ -160,7 +166,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def get_or_404(s, item_id: int) -> Item:
         item = s.get(Item, item_id)
         if not item:
-            raise HTTPException(404, "item not found")
+            raise HTTPException(404, "bike not found")
         return item
 
     @app.get("/api/items/{item_id}", response_model=ItemOut)
@@ -172,7 +178,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def update_item(item_id: int, body: ItemIn):
         with db.session() as s:
             item = get_or_404(s, item_id)
-            item.title, item.description = body.title, body.description
+            item.title = body.title
+            item.description = body.description
+            item.station = body.station
+            item.status = body.status
             s.commit()
             app.state.analytics.record("update", item.id)
             return to_out(item)
@@ -184,6 +193,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.commit()
             app.state.analytics.record("delete", item_id)
         return Response(status_code=204)
+
+    @app.get("/api/bikes", response_model=list[ItemOut])
+    def list_bikes(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)):
+        return list_items(limit=limit, offset=offset)
+
+    @app.post("/api/bikes", response_model=ItemOut, status_code=201)
+    def create_bike(body: ItemIn):
+        return create_item(body)
+
+    @app.post("/api/bikes/{bike_id}/rent", response_model=ItemOut)
+    def rent_bike(bike_id: int):
+        with db.session() as s:
+            bike = get_or_404(s, bike_id)
+            if bike.status != "available":
+                raise HTTPException(409, "bike is not available for rent")
+            bike.status = "rented"
+            s.commit()
+            app.state.analytics.record("rent", bike.id)
+            return to_out(bike)
+
+    @app.post("/api/bikes/{bike_id}/return", response_model=ItemOut)
+    def return_bike(bike_id: int, station: str = Query("Main Campus Hub", max_length=120)):
+        with db.session() as s:
+            bike = get_or_404(s, bike_id)
+            if bike.status != "rented":
+                raise HTTPException(409, "bike is not currently rented")
+            bike.status = "available"
+            bike.station = station
+            s.commit()
+            app.state.analytics.record("return", bike.id)
+            return to_out(bike)
 
     @app.post("/api/items/{item_id}/attachment", response_model=ItemOut)
     async def upload(item_id: int, file: UploadFile):
