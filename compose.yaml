@@ -1,46 +1,29 @@
-# LOCAL DEVELOPMENT ONLY. Your real deployment (cloud VMs, Kubernetes,
-# Terraform, a secret manager, a monitoring stack) is your project work.
+# LOCAL DEVELOPMENT ONLY (MySQL default profile for dv-iassin-zinulla-5483).
 #
 #   cp .env.example .env               # then edit the values
-#   docker compose up --build          # app + PostgreSQL
-#   docker compose --profile mysql up --build        (set DB_URL to MySQL in .env)
-#   docker compose --profile clickhouse up --build   (set CLICKHOUSE_URL in .env)
+#   docker compose up --build          # app + MySQL
 #   docker compose --profile monitoring up --build   (Prometheus :9090, Grafana :3000)
 
 services:
   app:
     build: .
-    image: campus-app:dev
+    image: dv-iassin-zinulla-5483-bike-sharing:dev
     ports:
       - "${APP_PORT:-8000}:8000"
     env_file: .env
     volumes:
       - uploads:/app/data/uploads
     depends_on:
-      postgres:
-        condition: service_healthy
       mysql:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
         required: false
       clickhouse:
         condition: service_healthy
         required: false
 
-  postgres:
-    image: postgres:17.6
-    environment:
-      POSTGRES_DB: campus
-      POSTGRES_USER: app_rw
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app_rw -d campus"]
-      interval: 5s
-      retries: 10
-
   mysql:
-    profiles: ["mysql"]
     image: mysql:8.4.6
     environment:
       MYSQL_DATABASE: campus
@@ -53,6 +36,20 @@ services:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uapp_rw -p\"$$MYSQL_PASSWORD\" --silent"]
       interval: 5s
       retries: 20
+
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:17.6
+    environment:
+      POSTGRES_DB: campus
+      POSTGRES_USER: app_rw
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_rw -d campus"]
+      interval: 5s
+      retries: 10
 
   clickhouse:
     profiles: ["clickhouse"]
