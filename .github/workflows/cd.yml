@@ -1,0 +1,214 @@
+name: cd
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Existing sha-<commit> or vX.Y.Z image tag
+        type: string
+      rollback_revision:
+        description: Deployment revision to restore (0 for the previous revision)
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: build
+    if: >-
+      !cancelled() && (needs.build.result == 'success'
+      || (needs.build.result == 'skipped' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'continuous' || 'production' }}
+    concurrency:
+      group: bike-sharing-k3s-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      NAMESPACE: dv-iassin-zinulla-5483
+      INSTANCE_ID: ${{ vars.K3S_CONTROL_PLANE_INSTANCE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select deployment action
+        id: target
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          ROLLBACK_REVISION: ${{ inputs.rollback_revision }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          sha_tag="sha-$(git rev-parse HEAD)"
+          version_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$'
+
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            if [[ -n "$IMAGE_TAG" && -z "$ROLLBACK_REVISION" ]]; then
+              if [[ ! "$IMAGE_TAG" =~ ^sha-[0-9a-f]{40}$ && ! "$IMAGE_TAG" =~ $version_pattern ]]; then
+                echo 'Use sha-<40 hex digits> or vX.Y.Z for image_tag.' >&2
+                exit 1
+              fi
+              printf 'mode=image\nimage=%s:%s\n' "$image" "$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+            elif [[ -z "$IMAGE_TAG" && "$ROLLBACK_REVISION" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+              printf 'mode=undo\nrevision=%s\n' "$ROLLBACK_REVISION" >> "$GITHUB_OUTPUT"
+            else
+              echo 'Supply exactly one input. Use a positive revision or 0 for the previous revision.' >&2
+              exit 1
+            fi
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ $version_pattern ]]; then
+              echo 'Use a release tag in the form vX.Y.Z or vX.Y.Z-prerelease.' >&2
+              exit 1
+            fi
+            git merge-base --is-ancestor HEAD origin/main
+            printf 'mode=apply\nimage=%s:%s\nsource=%s:%s\n' \
+              "$image" "$GITHUB_REF_NAME" "$image" "$sha_tag" >> "$GITHUB_OUTPUT"
+          else
+            if [[ "$sha_tag" != "sha-$(git rev-parse origin/main)" ]]; then
+              echo 'Skipping deployment because main has advanced.'
+              exit 0
+            fi
+            printf 'mode=apply\nimage=%s:%s\n' "$image" "$sha_tag" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to GHCR for version tagging
+        if: steps.target.outputs.source != ''
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the release image tag
+        if: steps.target.outputs.source != ''
+        env:
+          SOURCE_IMAGE: ${{ steps.target.outputs.source }}
+          IMAGE: ${{ steps.target.outputs.image }}
+        run: |
+          set -euo pipefail
+          source_digest=$(docker buildx imagetools inspect "$SOURCE_IMAGE" --format '{{json .Manifest.Digest}}')
+          if release_digest=$(docker buildx imagetools inspect "$IMAGE" --format '{{json .Manifest.Digest}}'); then
+            if [[ "$release_digest" != "$source_digest" ]]; then
+              echo "Release tag already points to a different image: $IMAGE" >&2
+              exit 1
+            fi
+          else
+            docker buildx imagetools create --prefer-index=false --tag "$IMAGE" "$SOURCE_IMAGE"
+          fi
+
+      - name: Prepare k3s command
+        if: steps.target.outputs.mode != ''
+        env:
+          MODE: ${{ steps.target.outputs.mode }}
+          IMAGE: ${{ steps.target.outputs.image }}
+          REVISION: ${{ steps.target.outputs.revision }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" != undo ]]; then
+            docker buildx imagetools inspect "$IMAGE" >/dev/null
+          fi
+
+          script="$RUNNER_TEMP/k3s-deploy.sh"
+          cat > "$script" <<'SCRIPT'
+          bash -se 9>/run/lock/bike-sharing-deploy.lock <<'DEPLOY'
+          set -o pipefail
+          flock -n 9
+          SCRIPT
+          printf 'ns=%q\n' "$NAMESPACE" >> "$script"
+
+          case "$MODE" in
+            apply)
+              overlay=$(mktemp -d ./cd-overlay.XXXXXX)
+              cat > "$overlay/kustomization.yaml" <<YAML
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../deploy/k8s
+          images:
+            - name: ${IMAGE%:*}
+              newTag: "${IMAGE##*:}"
+          YAML
+              kubectl kustomize "$overlay" > "$RUNNER_TEMP/manifests.yaml"
+              # Send the rendered manifests with the command so the node needs no GitHub credentials.
+              payload=$(gzip -c "$RUNNER_TEMP/manifests.yaml" | base64 -w0)
+              printf 'printf "%%s" %q | base64 -d | gzip -d | k3s kubectl apply -f -\n' "$payload" >> "$script"
+              printf '%s\n' 'k3s kubectl -n "$ns" rollout status statefulset/mysql --timeout=5m' >> "$script"
+              ;;
+            image)
+              printf 'k3s kubectl -n "$ns" set image deployment/bike-sharing-app app=%q\n' "$IMAGE" >> "$script"
+              ;;
+            undo)
+              printf 'k3s kubectl -n "$ns" rollout undo deployment/bike-sharing-app --to-revision=%q\n' "$REVISION" >> "$script"
+              ;;
+          esac
+
+          cat >> "$script" <<'SCRIPT'
+          k3s kubectl -n "$ns" rollout status deployment/bike-sharing-app --timeout=5m
+          k3s kubectl -n "$ns" get deployment bike-sharing-app -o wide
+          DEPLOY
+          SCRIPT
+          jq -n --rawfile command "$script" '{commands: [$command], executionTimeout: ["900"]}' > "$RUNNER_TEMP/ssm-parameters.json"
+
+      - name: Assume AWS deploy role
+        if: steps.target.outputs.mode != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: github-cd-${{ github.run_id }}
+          aws-region: eu-central-1
+
+      - name: Run deployment on the k3s control plane
+        if: steps.target.outputs.mode != ''
+        run: |
+          set -euo pipefail
+          : "${INSTANCE_ID:?Set K3S_CONTROL_PLANE_INSTANCE_ID in GitHub Actions variables}"
+          command_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "GitHub Actions run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT" \
+            --timeout-seconds 60 \
+            --parameters "file://$RUNNER_TEMP/ssm-parameters.json" \
+            --query Command.CommandId --output text)
+          echo "SSM command: $command_id"
+
+          for attempt in {1..105}; do
+            if invocation=$(aws ssm get-command-invocation --command-id "$command_id" \
+              --instance-id "$INSTANCE_ID" --output json 2>"$RUNNER_TEMP/ssm-error"); then
+              status=$(jq -r .Status <<< "$invocation")
+              case "$status" in
+                Pending|InProgress|Delayed|Cancelling) ;;
+                *)
+                  jq -r '.StandardOutputContent, .StandardErrorContent, .StatusDetails' <<< "$invocation"
+                  if [[ "$status" == Success ]]; then
+                    exit 0
+                  fi
+                  exit 1
+                  ;;
+              esac
+            elif ! grep -q InvocationDoesNotExist "$RUNNER_TEMP/ssm-error"; then
+              cat "$RUNNER_TEMP/ssm-error" >&2
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "Timed out waiting for SSM command $command_id." >&2
+          exit 1

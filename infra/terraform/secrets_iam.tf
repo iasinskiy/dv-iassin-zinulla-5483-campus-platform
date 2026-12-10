@@ -79,6 +79,10 @@ resource "aws_ssm_parameter" "mysql_app_rw_password" {
   description = "MySQL 8.4 app_rw password (15+ chars)"
   type        = "SecureString"
   value       = random_password.mysql_app_rw.result
+
+  lifecycle {
+    ignore_changes = [value]
+  }
 }
 
 resource "aws_ssm_parameter" "mysql_app_ro_password" {
@@ -150,9 +154,16 @@ resource "aws_iam_role_policy" "k3s_node_least_privilege" {
   })
 }
 
+resource "aws_iam_role_policy_attachment" "k3s_node_ssm" {
+  role       = aws_iam_role.k3s_node.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
 resource "aws_iam_instance_profile" "k3s_node" {
   name = "${var.prefix}-k3s-node-profile"
   role = aws_iam_role.k3s_node.name
+
+  depends_on = [aws_iam_role_policy_attachment.k3s_node_ssm]
 }
 
 resource "aws_ssm_parameter" "k3s_token" {
