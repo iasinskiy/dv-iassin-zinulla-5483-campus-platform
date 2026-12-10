@@ -1,0 +1,154 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: dv-iassin-zinulla-5483-mysqld-exporter
+spec:
+  selector:
+    app: dv-iassin-zinulla-5483-mysqld-exporter
+  ports:
+    - name: http
+      port: 9104
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dv-iassin-zinulla-5483-mysqld-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dv-iassin-zinulla-5483-mysqld-exporter
+  template:
+    metadata:
+      labels:
+        app: dv-iassin-zinulla-5483-mysqld-exporter
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mysqld-exporter
+          image: prom/mysqld-exporter:v0.17.2
+          args:
+            - --mysqld.address=mysql:3306
+            - --mysqld.username=app_ro
+          env:
+            - name: MYSQLD_EXPORTER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secrets
+                  key: mysql-app-ro-password
+          ports:
+            - {name: http, containerPort: 9104}
+          readinessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /, port: http}
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: "150m", memory: 96Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dv-iassin-zinulla-5483-kube-state-metrics
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dv-iassin-zinulla-5483-kube-state-metrics
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dv-iassin-zinulla-5483-kube-state-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dv-iassin-zinulla-5483-kube-state-metrics
+subjects:
+  - kind: ServiceAccount
+    name: dv-iassin-zinulla-5483-kube-state-metrics
+    namespace: dv-iassin-zinulla-5483
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dv-iassin-zinulla-5483-kube-state-metrics
+spec:
+  selector:
+    app: dv-iassin-zinulla-5483-kube-state-metrics
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dv-iassin-zinulla-5483-kube-state-metrics
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dv-iassin-zinulla-5483-kube-state-metrics
+  template:
+    metadata:
+      labels:
+        app: dv-iassin-zinulla-5483-kube-state-metrics
+    spec:
+      serviceAccountName: dv-iassin-zinulla-5483-kube-state-metrics
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kube-state-metrics
+          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.17.0
+          args:
+            - --namespaces=dv-iassin-zinulla-5483
+            - --resources=pods,deployments
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: telemetry, containerPort: 8081}
+          readinessProbe:
+            httpGet: {path: /readyz, port: telemetry}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 25m, memory: 48Mi}
+            limits: {cpu: "200m", memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

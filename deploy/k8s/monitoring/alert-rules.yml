@@ -1,0 +1,46 @@
+groups:
+  - name: bike-sharing
+    rules:
+      - record: bike_sharing:http_requests:rate5m
+        expr: sum(rate(http_requests_total{job="bike-sharing",route!~"/metrics|/healthz|/readyz"}[5m]))
+      - record: bike_sharing:http_5xx:percent5m
+        expr: |
+          100 * (
+            sum(rate(http_requests_total{job="bike-sharing",route!~"/metrics|/healthz|/readyz",status=~"5.."}[5m]))
+            or 0 * bike_sharing:http_requests:rate5m
+          ) / (bike_sharing:http_requests:rate5m > 0)
+      - record: bike_sharing:http_latency:p95_seconds5m
+        expr: |
+          histogram_quantile(0.95, sum by (le) (
+            rate(http_request_duration_seconds_bucket{job="bike-sharing",route!~"/metrics|/healthz|/readyz"}[5m])
+          ))
+      - alert: BikeSharingHighErrorRate
+        expr: bike_sharing:http_5xx:percent5m > 4
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Bike sharing HTTP 5xx rate exceeds 4%
+      - alert: BikeSharingHighLatency
+        expr: bike_sharing:http_latency:p95_seconds5m > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Bike sharing HTTP p95 latency exceeds 800 ms
+      - alert: BikeSharingDatabaseUnavailable
+        expr: mysql_up{job="mysqld-exporter"} == 0 or absent(mysql_up{job="mysqld-exporter"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: MySQL is unavailable or its exporter stopped reporting
+      - alert: BikeSharingNoAvailableReplicas
+        expr: |
+          kube_deployment_status_replicas_available{job="kube-state-metrics",namespace="dv-iassin-zinulla-5483",deployment="bike-sharing-app"} == 0
+          or absent(kube_deployment_status_replicas_available{job="kube-state-metrics",namespace="dv-iassin-zinulla-5483",deployment="bike-sharing-app"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Bike sharing has no available replicas or its deployment metrics are missing

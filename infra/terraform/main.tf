@@ -163,6 +163,7 @@ resource "aws_instance" "k3s_server" {
     MYSQL_RW=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/mysql_app_rw_password" --with-decryption --query Parameter.Value --output text)
     MYSQL_RO=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/mysql_app_ro_password" --with-decryption --query Parameter.Value --output text)
     APP_KEY=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/secret_key" --with-decryption --query Parameter.Value --output text)
+    GRAFANA_ADMIN=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/grafana_admin_password" --with-decryption --query Parameter.Value --output text)
 
     kubectl -n "$PREFIX" create secret generic mysql-secrets \
       --from-literal=mysql-root-password="$MYSQL_ROOT" \
@@ -174,6 +175,10 @@ resource "aws_instance" "k3s_server" {
     kubectl -n "$PREFIX" create secret generic app-secrets \
       --from-literal=secret-key="$APP_KEY" \
       --from-literal=db-password="$MYSQL_RW" \
+      --dry-run=client -o yaml | kubectl apply -f -
+
+    kubectl -n "$PREFIX" create secret generic "$PREFIX-grafana-secrets" \
+      --from-literal=admin-password="$GRAFANA_ADMIN" \
       --dry-run=client -o yaml | kubectl apply -f -
   EOF
   )
@@ -189,6 +194,7 @@ resource "aws_instance" "k3s_server" {
     aws_ssm_parameter.mysql_admin_password,
     aws_ssm_parameter.mysql_app_rw_password,
     aws_ssm_parameter.mysql_app_ro_password,
+    aws_ssm_parameter.grafana_admin_password,
     aws_ssm_parameter.app_secret_key
   ]
 }
@@ -257,7 +263,7 @@ resource "aws_s3_bucket_public_access_block" "uploads" {
 }
 
 resource "aws_s3_bucket" "backups" {
-  bucket        = "${var.prefix}-mysql-backups"
+  bucket        = "${var.prefix}-backups"
   force_destroy = true
 }
 
@@ -275,9 +281,13 @@ resource "aws_s3_bucket_lifecycle_configuration" "backups_retention" {
   rule {
     id     = "expire-backups-after-14-days"
     status = "Enabled"
+    filter {}
 
     expiration {
       days = 14
+    }
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
     }
   }
 }

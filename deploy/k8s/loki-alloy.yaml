@@ -1,42 +1,151 @@
 apiVersion: v1
-kind: ConfigMap
+kind: Service
 metadata:
-  name: alloy-config
-  namespace: dv-iassin-zinulla-5483
-data:
-  config.alloy: |
-    discovery.kubernetes "pods" {
-      role = "pod"
-      namespaces {
-        names = ["dv-iassin-zinulla-5483"]
-      }
-    }
-
-    loki.source.kubernetes "bike_sharing_logs" {
-      targets    = discovery.kubernetes.pods.targets
-      forward_to = [loki.write.default.receiver]
-    }
-
-    loki.write "default" {
-      endpoint {
-        url = "http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push"
-      }
-    }
----
-apiVersion: apps/v1
-kind: DaemonSet
-metadata:
-  name: loki-alloy
-  namespace: dv-iassin-zinulla-5483
+  name: dv-iassin-zinulla-5483-loki
 spec:
   selector:
+    app: dv-iassin-zinulla-5483-loki
+  ports:
+    - name: http
+      port: 3100
+      targetPort: http
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dv-iassin-zinulla-5483-loki-data
+spec:
+  storageClassName: local-path
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dv-iassin-zinulla-5483-loki
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
     matchLabels:
-      app: loki-alloy
+      app: dv-iassin-zinulla-5483-loki
   template:
     metadata:
       labels:
-        app: loki-alloy
+        app: dv-iassin-zinulla-5483-loki
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: loki
+          image: grafana/loki:3.5.8
+          args: ["-config.file=/etc/loki/loki.yml"]
+          ports:
+            - {name: http, containerPort: 3100}
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /metrics, port: http}
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {cpu: "600m", memory: 640Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/loki, readOnly: true}
+            - {name: data, mountPath: /var/loki}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: config
+          configMap:
+            name: dv-iassin-zinulla-5483-loki-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: dv-iassin-zinulla-5483-loki-data
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dv-iassin-zinulla-5483-loki
+spec:
+  podSelector:
+    matchLabels:
+      app: dv-iassin-zinulla-5483-loki
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: dv-iassin-zinulla-5483-alloy
+        - podSelector:
+            matchLabels:
+              app: dv-iassin-zinulla-5483-grafana
+      ports:
+        - {protocol: TCP, port: 3100}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dv-iassin-zinulla-5483-alloy
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dv-iassin-zinulla-5483-alloy
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dv-iassin-zinulla-5483-alloy
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dv-iassin-zinulla-5483-alloy
+subjects:
+  - kind: ServiceAccount
+    name: dv-iassin-zinulla-5483-alloy
+    namespace: dv-iassin-zinulla-5483
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dv-iassin-zinulla-5483-alloy
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: dv-iassin-zinulla-5483-alloy
+  template:
+    metadata:
+      labels:
+        app: dv-iassin-zinulla-5483-alloy
+    spec:
+      serviceAccountName: dv-iassin-zinulla-5483-alloy
+      automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -47,21 +156,34 @@ spec:
       containers:
         - name: alloy
           image: grafana/alloy:v1.8.2
-          args: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
+          args:
+            - run
+            - --server.http.listen-addr=0.0.0.0:12345
+            - --storage.path=/var/lib/alloy
+            - /etc/alloy/config.alloy
+          ports:
+            - {name: http, containerPort: 12345}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /-/healthy, port: http}
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: "400m", memory: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/alloy, readOnly: true}
+            - {name: storage, mountPath: /var/lib/alloy}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-          volumeMounts:
-            - name: config
-              mountPath: /etc/alloy
-              readOnly: true
-            - name: storage
-              mountPath: /var/lib/alloy
       volumes:
         - name: config
           configMap:
-            name: alloy-config
+            name: dv-iassin-zinulla-5483-alloy-config
         - name: storage
           emptyDir: {}
