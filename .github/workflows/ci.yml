@@ -49,6 +49,7 @@ jobs:
 
       - name: Password policy CI gate (min 15 chars + complexity)
         env:
+          DB_URL: "sqlite+pysqlite:///./ci_gate.db"
           PASSWORD_MIN_LENGTH: "15"
           PASSWORD_REQUIRE_SYMBOL: "true"
           SECRET_KEY: "ci-test-secret-key-at-least-32-characters-long!"
