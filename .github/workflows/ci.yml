@@ -70,10 +70,10 @@ jobs:
           for pwd in weak_passwords:
               resp = client.post("/api/admin/check-password", json={"password": pwd})
               data = resp.json()
-              assert resp.status_code == 422 or not data.get("valid", False), f"Weak password accepted: {pwd}"
+              assert resp.status_code == 422 or not data.get("ok", False), f"Weak password accepted: {pwd}"
 
           strong_resp = client.post("/api/admin/check-password", json={"password": "BikeShare#2026Strong!"})
-          assert strong_resp.status_code == 200 and strong_resp.json().get("valid") is True, f"Strong password rejected: {strong_resp.text}"
+          assert strong_resp.status_code == 200 and strong_resp.json().get("ok") is True, f"Strong password rejected: {strong_resp.text}"
           print("Password policy CI gate passed successfully.")
           PY
 
