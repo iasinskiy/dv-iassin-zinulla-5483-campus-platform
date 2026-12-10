@@ -257,7 +257,7 @@ resource "aws_s3_bucket_public_access_block" "uploads" {
 }
 
 resource "aws_s3_bucket" "backups" {
-  bucket        = "${var.prefix}-mysql-backups"
+  bucket        = "${var.prefix}-backups"
   force_destroy = true
 }
 
@@ -275,9 +275,13 @@ resource "aws_s3_bucket_lifecycle_configuration" "backups_retention" {
   rule {
     id     = "expire-backups-after-14-days"
     status = "Enabled"
+    filter {}
 
     expiration {
       days = 14
+    }
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
     }
   }
 }

@@ -5,6 +5,7 @@ resources:
   - namespace-and-config.yaml
   - app-deployment-hpa.yaml
   - mysql.yaml
+  - mysql-backup.yaml
 configMapGenerator:
   - name: mysql-init
     files:

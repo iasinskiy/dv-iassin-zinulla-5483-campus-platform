@@ -1,0 +1,100 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dv-iassin-zinulla-5483-mysql-backup
+spec:
+  schedule: "38 3 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: dump
+              image: mysql:8.4.6
+              command: ["/bin/bash", "-ec"]
+              args:
+                - |
+                  set -o pipefail
+                  umask 027
+                  mysqldump --protocol=TCP --host=mysql --user=admin \
+                    --single-transaction --quick --no-tablespaces --set-gtid-purged=OFF \
+                    --triggers --events campus | gzip > /backup/campus.sql.gz
+                  gzip -t /backup/campus.sql.gz
+              env:
+                - name: MYSQL_PWD
+                  valueFrom:
+                    secretKeyRef:
+                      name: mysql-secrets
+                      key: mysql-admin-password
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests: {cpu: 50m, memory: 64Mi, ephemeral-storage: 128Mi}
+                limits: {cpu: 500m, memory: 256Mi, ephemeral-storage: 2Gi}
+              volumeMounts:
+                - {name: backup, mountPath: /backup}
+          containers:
+            - name: upload
+              image: amazon/aws-cli:2.27.49
+              command: ["/bin/bash", "-ec"]
+              args:
+                - |
+                  key="mysql/mysql-campus-${JOB_NAME##*mysql-backup-}.sql.gz"
+                  aws s3 cp /backup/campus.sql.gz "s3://$BACKUP_BUCKET/$key" \
+                    --sse AES256 --only-show-errors --no-progress
+                  printf 'Backup stored at s3://%s/%s\n' "$BACKUP_BUCKET" "$key"
+              env:
+                - name: AWS_DEFAULT_REGION
+                  valueFrom:
+                    configMapKeyRef:
+                      name: bike-sharing-config
+                      key: AWS_DEFAULT_REGION
+                - name: BACKUP_BUCKET
+                  valueFrom:
+                    configMapKeyRef:
+                      name: bike-sharing-config
+                      key: BACKUP_BUCKET
+                - name: JOB_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['batch.kubernetes.io/job-name']
+                - {name: HOME, value: /tmp}
+                - {name: AWS_RETRY_MODE, value: standard}
+                - {name: AWS_MAX_ATTEMPTS, value: "5"}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests: {cpu: 50m, memory: 96Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              volumeMounts:
+                - {name: backup, mountPath: /backup, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: backup
+              emptyDir:
+                sizeLimit: 2Gi
+            - name: tmp
+              emptyDir:
+                sizeLimit: 16Mi

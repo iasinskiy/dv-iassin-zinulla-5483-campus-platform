@@ -22,5 +22,5 @@ data:
   LOG_FORMAT: "json"
   PASSWORD_MIN_LENGTH: "15"
   PASSWORD_REQUIRE_SYMBOL: "true"
-  BACKUP_BUCKET: "dv-iassin-zinulla-5483-mysql-backups"
+  BACKUP_BUCKET: "dv-iassin-zinulla-5483-backups"
   BACKUP_RETENTION_DAYS: "14"
