@@ -3,8 +3,7 @@ name: ci
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
@@ -147,12 +146,11 @@ jobs:
           vuln-type: os,library
           severity: HIGH,CRITICAL
 
-      - name: Build and push image to GHCR on main
+      - name: Publish the scanned image to GHCR on main
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:sha-$GITHUB_SHA"
+          if ! docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
+            docker tag "dv-iassin-zinulla-5483-bike-sharing:$GITHUB_SHA" "$image"
+            docker push "$image"
+          fi
