@@ -1,0 +1,43 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - alert-rules.yml
+
+scrape_configs:
+  - job_name: bike-sharing
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [dv-iassin-zinulla-5483]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_number]
+        regex: bike-sharing-app;8000
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+
+  - job_name: kubelet-resource
+    scheme: https
+    metrics_path: /metrics/resource
+    authorization:
+      credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    tls_config:
+      ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    kubernetes_sd_configs:
+      - role: node
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_node_name]
+        target_label: node
+
+  - job_name: mysqld-exporter
+    static_configs:
+      - targets: [dv-iassin-zinulla-5483-mysqld-exporter:9104]
+
+  - job_name: kube-state-metrics
+    static_configs:
+      - targets: [dv-iassin-zinulla-5483-kube-state-metrics:8080]

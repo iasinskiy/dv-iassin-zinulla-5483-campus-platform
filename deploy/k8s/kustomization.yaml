@@ -6,8 +6,29 @@ resources:
   - app-deployment-hpa.yaml
   - mysql.yaml
   - mysql-backup.yaml
+  - prometheus.yaml
+  - metrics-exporters.yaml
+  - grafana.yaml
+  - loki-alloy.yaml
 configMapGenerator:
   - name: mysql-init
     files:
       - 01-schema-and-policy.sql=sql/mysql_roles.sql
       - 02-accounts.sh=sql/mysql_accounts.sh
+  - name: dv-iassin-zinulla-5483-prometheus-config
+    files:
+      - monitoring/prometheus.yml
+      - monitoring/alert-rules.yml
+  - name: dv-iassin-zinulla-5483-grafana-provisioning
+    files:
+      - monitoring/datasources.yml
+      - monitoring/dashboards.yml
+  - name: dv-iassin-zinulla-5483-grafana-dashboards
+    files:
+      - monitoring/bike-sharing-red.json
+  - name: dv-iassin-zinulla-5483-loki-config
+    files:
+      - monitoring/loki.yml
+  - name: dv-iassin-zinulla-5483-alloy-config
+    files:
+      - monitoring/config.alloy

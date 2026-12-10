@@ -48,6 +48,18 @@ resource "random_password" "app_secret_key" {
   special = false
 }
 
+resource "random_password" "grafana_admin" {
+  length  = 32
+  special = false
+}
+
+resource "aws_ssm_parameter" "grafana_admin_password" {
+  name        = "/${var.prefix}/grafana_admin_password"
+  description = "Grafana administrator password"
+  type        = "SecureString"
+  value       = random_password.grafana_admin.result
+}
+
 resource "aws_ssm_parameter" "mysql_root_password" {
   name        = "/${var.prefix}/mysql_root_password"
   description = "MySQL 8.4 root password (15+ chars)"

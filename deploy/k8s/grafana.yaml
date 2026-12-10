@@ -1,0 +1,81 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: dv-iassin-zinulla-5483-grafana
+spec:
+  selector:
+    app: dv-iassin-zinulla-5483-grafana
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dv-iassin-zinulla-5483-grafana
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dv-iassin-zinulla-5483-grafana
+  template:
+    metadata:
+      labels:
+        app: dv-iassin-zinulla-5483-grafana
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: grafana
+          image: grafana/grafana:12.1.1
+          env:
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: dv-iassin-zinulla-5483-grafana-secrets
+                  key: admin-password
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+          ports:
+            - {name: http, containerPort: 3000}
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/health, port: http}
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 75m, memory: 128Mi}
+            limits: {cpu: "500m", memory: 384Mi}
+          volumeMounts:
+            - {name: provisioning, mountPath: /etc/grafana/provisioning, readOnly: true}
+            - {name: dashboards, mountPath: /etc/grafana/dashboards, readOnly: true}
+            - {name: data, mountPath: /var/lib/grafana}
+            - {name: tmp, mountPath: /tmp}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: provisioning
+          configMap:
+            name: dv-iassin-zinulla-5483-grafana-provisioning
+            items:
+              - {key: datasources.yml, path: datasources/datasources.yml}
+              - {key: dashboards.yml, path: dashboards/dashboards.yml}
+        - name: dashboards
+          configMap:
+            name: dv-iassin-zinulla-5483-grafana-dashboards
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
