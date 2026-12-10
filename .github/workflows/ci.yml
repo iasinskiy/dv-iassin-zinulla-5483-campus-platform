@@ -25,6 +25,67 @@ jobs:
       - run: ruff check . && ruff format --check .
       - run: pytest -q
 
+  security-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Dependency audit (pip-audit)
+        run: |
+          pip install -r requirements-dev.txt pip-audit
+          pip-audit -r requirements.txt
+
+      - name: Password policy CI gate (min 15 chars + complexity)
+        env:
+          DB_URL: "sqlite+pysqlite:///./ci_gate.db"
+          PASSWORD_MIN_LENGTH: "15"
+          PASSWORD_REQUIRE_SYMBOL: "true"
+          SECRET_KEY: "ci-test-secret-key-at-least-32-characters-long!"
+        run: |
+          python - <<'PY'
+          from fastapi.testclient import TestClient
+          from app.main import app
+
+          client = TestClient(app)
+
+          weak_passwords = [
+              "Short1!Pass",          # < 15 chars
+              "alllowercasepassword1!", # no uppercase
+              "ALLUPPERCASEPASSWORD1!", # no lowercase
+              "NoDigitsPasswordHere!!", # no digits
+              "NoSymbolsPassword12345", # no symbols
+          ]
+          for pwd in weak_passwords:
+              resp = client.post("/api/admin/check-password", json={"password": pwd})
+              data = resp.json()
+              assert resp.status_code == 422 or not data.get("ok", False), f"Weak password accepted: {pwd}"
+
+          strong_resp = client.post("/api/admin/check-password", json={"password": "BikeShare#2026Strong!"})
+          assert strong_resp.status_code == 200 and strong_resp.json().get("ok") is True, f"Strong password rejected: {strong_resp.text}"
+          print("Password policy CI gate passed successfully.")
+          PY
+
+      - name: IaC security scan (Trivy config)
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: config
+          scan-ref: .
+          format: table
+          exit-code: "1"
+          severity: CRITICAL
+
   terraform-validate:
     runs-on: ubuntu-latest
     steps:
@@ -43,7 +104,7 @@ jobs:
 
   build-and-scan:
     runs-on: ubuntu-latest
-    needs: [test, terraform-validate]
+    needs: [test, security-gates, terraform-validate]
     steps:
       - uses: actions/checkout@v4
 
@@ -65,7 +126,7 @@ jobs:
           load: true
           tags: dv-iassin-zinulla-5483-bike-sharing:${{ github.sha }}
 
-      - name: Run Trivy vulnerability scanner
+      - name: Run Trivy vulnerability scanner (HIGH, CRITICAL)
         uses: aquasecurity/trivy-action@master
         with:
           image-ref: dv-iassin-zinulla-5483-bike-sharing:${{ github.sha }}
@@ -73,7 +134,7 @@ jobs:
           exit-code: "1"
           ignore-unfixed: true
           vuln-type: os,library
-          severity: CRITICAL
+          severity: HIGH,CRITICAL
 
       - name: Build and push image to GHCR on main
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

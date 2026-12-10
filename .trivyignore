@@ -1,0 +1,4 @@
+# Documented IaC security exceptions for dv-iassin-zinulla-5483
+# AWS-0104: EC2 nodes in k3s-2-nodes require unrestricted outbound HTTPS/DNS/apt egress
+# to download k3s binaries, OS security updates, and container images from ghcr.io.
+AWS-0104
