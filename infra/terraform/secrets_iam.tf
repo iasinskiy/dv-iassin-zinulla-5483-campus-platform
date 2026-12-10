@@ -7,18 +7,40 @@ resource "random_password" "mysql_root" {
   length           = 20
   special          = true
   override_special = "!@#%^*_-+="
+  min_lower        = 1
+  min_upper        = 1
+  min_numeric      = 1
+  min_special      = 1
+}
+
+resource "random_password" "mysql_admin" {
+  length           = 20
+  special          = true
+  override_special = "!@#%^*_-+="
+  min_lower        = 1
+  min_upper        = 1
+  min_numeric      = 1
+  min_special      = 1
 }
 
 resource "random_password" "mysql_app_rw" {
   length           = 20
   special          = true
   override_special = "!@#%^*_-+="
+  min_lower        = 1
+  min_upper        = 1
+  min_numeric      = 1
+  min_special      = 1
 }
 
 resource "random_password" "mysql_app_ro" {
   length           = 20
   special          = true
   override_special = "!@#%^*_-+="
+  min_lower        = 1
+  min_upper        = 1
+  min_numeric      = 1
+  min_special      = 1
 }
 
 resource "random_password" "app_secret_key" {
@@ -31,6 +53,13 @@ resource "aws_ssm_parameter" "mysql_root_password" {
   description = "MySQL 8.4 root password (15+ chars)"
   type        = "SecureString"
   value       = random_password.mysql_root.result
+}
+
+resource "aws_ssm_parameter" "mysql_admin_password" {
+  name        = "/${var.prefix}/mysql_admin_password"
+  description = "MySQL 8.4 schema administrator password"
+  type        = "SecureString"
+  value       = random_password.mysql_admin.result
 }
 
 resource "aws_ssm_parameter" "mysql_app_rw_password" {

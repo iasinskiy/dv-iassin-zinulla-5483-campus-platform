@@ -37,14 +37,31 @@ spec:
       labels:
         app: loki-alloy
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: alloy
           image: grafana/alloy:v1.8.2
-          args: ["run", "/etc/alloy/config.alloy"]
+          args: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           volumeMounts:
             - name: config
               mountPath: /etc/alloy
+              readOnly: true
+            - name: storage
+              mountPath: /var/lib/alloy
       volumes:
         - name: config
           configMap:
             name: alloy-config
+        - name: storage
+          emptyDir: {}

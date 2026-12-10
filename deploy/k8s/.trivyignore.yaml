@@ -1,0 +1,5 @@
+misconfigurations:
+  - id: KSV-0109
+    paths:
+      - namespace-and-config.yaml
+    statement: PASSWORD_MIN_LENGTH and PASSWORD_REQUIRE_SYMBOL contain public policy settings.

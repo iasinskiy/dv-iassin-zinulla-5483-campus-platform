@@ -86,6 +86,17 @@ jobs:
           exit-code: "1"
           severity: CRITICAL
 
+      - name: Kubernetes security scan (HIGH, CRITICAL)
+        uses: aquasecurity/trivy-action@master
+        env:
+          TRIVY_IGNOREFILE: deploy/k8s/.trivyignore.yaml
+        with:
+          scan-type: config
+          scan-ref: deploy/k8s
+          format: table
+          exit-code: "1"
+          severity: HIGH,CRITICAL
+
   terraform-validate:
     runs-on: ubuntu-latest
     steps:

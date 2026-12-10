@@ -18,3 +18,7 @@ data/
 # keys
 *.pem
 *.key
+
+docs/reference/
+
+AGENTS.md
