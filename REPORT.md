@@ -14,13 +14,13 @@
 | **theme** | Bike sharing | `app/main.py`, `app/config.py`, `README.md` |
 | **resource_prefix** | `dv-iassin-zinulla-5483` | `infra/terraform/variables.tf`, `deploy/k8s/*.yaml` |
 | **vpc_cidr** | `10.200.0.0/16` | `infra/terraform/variables.tf`, `infra/terraform/main.tf` |
-| **db_engine** | `mysql` (MySQL 8.4) | `compose.yaml`, `app/sql/mysql_roles.sql`, `deploy/k8s/mysql-and-backup.yaml` |
+| **db_engine** | `mysql` (MySQL 8.4) | `compose.yaml`, `deploy/k8s/mysql.yaml`, `deploy/k8s/sql/` |
 | **cluster** | `k3s-2-nodes` | `infra/terraform/main.tf`, `deploy/k8s/*.yaml` |
 | **logging_stack** | `loki-alloy` | `deploy/k8s/loki-alloy.yaml` |
 | **password_min_length** | `15` | `app/security.py`, `tests/test_app.py` |
 | **hpa_cpu_target** | `70` (%) | `deploy/k8s/app-deployment-hpa.yaml` |
-| **backup_cron_utc** | `38 3 * * *` | `deploy/k8s/mysql-and-backup.yaml` |
-| **backup_retention_days** | `14` | `infra/terraform/main.tf`, `deploy/k8s/mysql-and-backup.yaml` |
+| **backup_cron_utc** | `38 3 * * *` | Scheduled backup deployment pending |
+| **backup_retention_days** | `14` | `infra/terraform/main.tf` |
 
 ---
 

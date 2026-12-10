@@ -126,6 +126,12 @@ resource "aws_instance" "k3s_server" {
   key_name               = aws_key_pair.k3s.key_name
   iam_instance_profile   = aws_iam_instance_profile.k3s_node.name
 
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
+  }
+
   root_block_device {
     volume_size = 30
     volume_type = "gp3"
@@ -143,7 +149,8 @@ resource "aws_instance" "k3s_server" {
 
     REGION="${data.aws_region.current.name}"
     PREFIX="${var.prefix}"
-    PUBLIC_IP=$(curl -s http://169.254.169.254/latest/meta-data/public-ipv4)
+    IMDS_TOKEN=$(curl -fsS -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token)
+    PUBLIC_IP=$(curl -fsS -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4)
     JOIN_TOKEN=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/k3s_token" --with-decryption --query Parameter.Value --output text)
 
     curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --tls-san $${PUBLIC_IP} --write-kubeconfig-mode 644" K3S_TOKEN="$JOIN_TOKEN" sh -
@@ -152,19 +159,21 @@ resource "aws_instance" "k3s_server" {
     kubectl create namespace "$PREFIX" --dry-run=client -o yaml | kubectl apply -f -
 
     MYSQL_ROOT=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/mysql_root_password" --with-decryption --query Parameter.Value --output text)
+    MYSQL_ADMIN=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/mysql_admin_password" --with-decryption --query Parameter.Value --output text)
     MYSQL_RW=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/mysql_app_rw_password" --with-decryption --query Parameter.Value --output text)
     MYSQL_RO=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/mysql_app_ro_password" --with-decryption --query Parameter.Value --output text)
     APP_KEY=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/secret_key" --with-decryption --query Parameter.Value --output text)
 
     kubectl -n "$PREFIX" create secret generic mysql-secrets \
       --from-literal=mysql-root-password="$MYSQL_ROOT" \
+      --from-literal=mysql-admin-password="$MYSQL_ADMIN" \
       --from-literal=mysql-app-rw-password="$MYSQL_RW" \
       --from-literal=mysql-app-ro-password="$MYSQL_RO" \
       --dry-run=client -o yaml | kubectl apply -f -
 
     kubectl -n "$PREFIX" create secret generic app-secrets \
       --from-literal=secret-key="$APP_KEY" \
-      --from-literal=db-url="mysql+pymysql://app_rw:$${MYSQL_RW}@mysql:3306/campus" \
+      --from-literal=db-password="$MYSQL_RW" \
       --dry-run=client -o yaml | kubectl apply -f -
   EOF
   )
@@ -177,6 +186,7 @@ resource "aws_instance" "k3s_server" {
   depends_on = [
     aws_ssm_parameter.k3s_token,
     aws_ssm_parameter.mysql_root_password,
+    aws_ssm_parameter.mysql_admin_password,
     aws_ssm_parameter.mysql_app_rw_password,
     aws_ssm_parameter.mysql_app_ro_password,
     aws_ssm_parameter.app_secret_key
@@ -190,6 +200,12 @@ resource "aws_instance" "k3s_worker" {
   vpc_security_group_ids = [aws_security_group.k3s_nodes.id]
   key_name               = aws_key_pair.k3s.key_name
   iam_instance_profile   = aws_iam_instance_profile.k3s_node.name
+
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
+  }
 
   root_block_device {
     volume_size = 30

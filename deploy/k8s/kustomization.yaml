@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: dv-iassin-zinulla-5483
+resources:
+  - namespace-and-config.yaml
+  - app-deployment-hpa.yaml
+  - mysql.yaml
+configMapGenerator:
+  - name: mysql-init
+    files:
+      - 01-schema-and-policy.sql=sql/mysql_roles.sql
+      - 02-accounts.sh=sql/mysql_accounts.sh
