@@ -113,3 +113,10 @@ resource "aws_iam_instance_profile" "k3s_node" {
   name = "${var.prefix}-k3s-node-profile"
   role = aws_iam_role.k3s_node.name
 }
+
+resource "aws_ssm_parameter" "k3s_token" {
+  name        = "/${var.prefix}/k3s_token"
+  description = "k3s cluster join token"
+  type        = "SecureString"
+  value       = random_password.k3s_token.result
+}

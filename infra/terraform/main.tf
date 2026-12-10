@@ -131,7 +131,7 @@ resource "aws_instance" "k3s_server" {
     volume_type = "gp3"
   }
 
-  user_data = <<-EOF
+  user_data_base64 = base64encode(<<-EOF
     #!/usr/bin/env bash
     set -euo pipefail
     apt-get update -y
@@ -141,29 +141,33 @@ resource "aws_instance" "k3s_server" {
     /tmp/aws/install
     rm -rf /tmp/aws /tmp/awscliv2.zip
 
+    REGION="${data.aws_region.current.name}"
+    PREFIX="${var.prefix}"
     PUBLIC_IP=$(curl -s http://169.254.169.254/latest/meta-data/public-ipv4)
-    curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --tls-san $${PUBLIC_IP} --write-kubeconfig-mode 644" K3S_TOKEN="${random_password.k3s_token.result}" sh -
+    JOIN_TOKEN=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/k3s_token" --with-decryption --query Parameter.Value --output text)
+
+    curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --tls-san $${PUBLIC_IP} --write-kubeconfig-mode 644" K3S_TOKEN="$JOIN_TOKEN" sh -
 
     until kubectl get nodes >/dev/null 2>&1; do sleep 3; done
-    kubectl create namespace "${var.prefix}" --dry-run=client -o yaml | kubectl apply -f -
+    kubectl create namespace "$PREFIX" --dry-run=client -o yaml | kubectl apply -f -
 
-    REGION="${data.aws_region.current.name}"
-    MYSQL_ROOT=$(aws ssm get-parameter --region "$REGION" --name "/${var.prefix}/mysql_root_password" --with-decryption --query Parameter.Value --output text)
-    MYSQL_RW=$(aws ssm get-parameter --region "$REGION" --name "/${var.prefix}/mysql_app_rw_password" --with-decryption --query Parameter.Value --output text)
-    MYSQL_RO=$(aws ssm get-parameter --region "$REGION" --name "/${var.prefix}/mysql_app_ro_password" --with-decryption --query Parameter.Value --output text)
-    SECRET_KEY=$(aws ssm get-parameter --region "$REGION" --name "/${var.prefix}/secret_key" --with-decryption --query Parameter.Value --output text)
+    MYSQL_ROOT=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/mysql_root_password" --with-decryption --query Parameter.Value --output text)
+    MYSQL_RW=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/mysql_app_rw_password" --with-decryption --query Parameter.Value --output text)
+    MYSQL_RO=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/mysql_app_ro_password" --with-decryption --query Parameter.Value --output text)
+    APP_KEY=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/secret_key" --with-decryption --query Parameter.Value --output text)
 
-    kubectl -n "${var.prefix}" create secret generic mysql-secrets \
+    kubectl -n "$PREFIX" create secret generic mysql-secrets \
       --from-literal=mysql-root-password="$MYSQL_ROOT" \
       --from-literal=mysql-app-rw-password="$MYSQL_RW" \
       --from-literal=mysql-app-ro-password="$MYSQL_RO" \
       --dry-run=client -o yaml | kubectl apply -f -
 
-    kubectl -n "${var.prefix}" create secret generic app-secrets \
-      --from-literal=secret-key="$SECRET_KEY" \
+    kubectl -n "$PREFIX" create secret generic app-secrets \
+      --from-literal=secret-key="$APP_KEY" \
       --from-literal=db-url="mysql+pymysql://app_rw:$${MYSQL_RW}@mysql:3306/campus" \
       --dry-run=client -o yaml | kubectl apply -f -
   EOF
+  )
 
   tags = {
     Name = "${var.prefix}-k3s-server-1"
@@ -171,6 +175,7 @@ resource "aws_instance" "k3s_server" {
   }
 
   depends_on = [
+    aws_ssm_parameter.k3s_token,
     aws_ssm_parameter.mysql_root_password,
     aws_ssm_parameter.mysql_app_rw_password,
     aws_ssm_parameter.mysql_app_ro_password,
@@ -191,7 +196,7 @@ resource "aws_instance" "k3s_worker" {
     volume_type = "gp3"
   }
 
-  user_data = <<-EOF
+  user_data_base64 = base64encode(<<-EOF
     #!/usr/bin/env bash
     set -euo pipefail
     apt-get update -y
@@ -201,17 +206,25 @@ resource "aws_instance" "k3s_worker" {
     /tmp/aws/install
     rm -rf /tmp/aws /tmp/awscliv2.zip
 
+    REGION="${data.aws_region.current.name}"
+    PREFIX="${var.prefix}"
     SERVER_URL="https://${aws_instance.k3s_server.private_ip}:6443"
+    JOIN_TOKEN=$(aws ssm get-parameter --region "$REGION" --name "/$PREFIX/k3s_token" --with-decryption --query Parameter.Value --output text)
+
     until curl -ksf "$${SERVER_URL}/ping" >/dev/null 2>&1; do sleep 5; done
-    curl -sfL https://get.k3s.io | K3S_URL="$${SERVER_URL}" K3S_TOKEN="${random_password.k3s_token.result}" sh -
+    curl -sfL https://get.k3s.io | K3S_URL="$${SERVER_URL}" K3S_TOKEN="$JOIN_TOKEN" sh -
   EOF
+  )
 
   tags = {
     Name = "${var.prefix}-k3s-worker-1"
     Role = "worker"
   }
 
-  depends_on = [aws_instance.k3s_server]
+  depends_on = [
+    aws_instance.k3s_server,
+    aws_ssm_parameter.k3s_token
+  ]
 }
 
 resource "aws_s3_bucket" "uploads" {
