@@ -124,16 +124,58 @@ resource "aws_instance" "k3s_server" {
   subnet_id              = aws_subnet.public_a.id
   vpc_security_group_ids = [aws_security_group.k3s_nodes.id]
   key_name               = aws_key_pair.k3s.key_name
+  iam_instance_profile   = aws_iam_instance_profile.k3s_node.name
 
   root_block_device {
     volume_size = 30
     volume_type = "gp3"
   }
 
+  user_data = <<-EOF
+    #!/usr/bin/env bash
+    set -euo pipefail
+    apt-get update -y
+    apt-get install -y curl unzip jq
+    curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "/tmp/awscliv2.zip"
+    unzip -q /tmp/awscliv2.zip -d /tmp
+    /tmp/aws/install
+    rm -rf /tmp/aws /tmp/awscliv2.zip
+
+    PUBLIC_IP=$(curl -s http://169.254.169.254/latest/meta-data/public-ipv4)
+    curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --tls-san $${PUBLIC_IP} --write-kubeconfig-mode 644" K3S_TOKEN="${random_password.k3s_token.result}" sh -
+
+    until kubectl get nodes >/dev/null 2>&1; do sleep 3; done
+    kubectl create namespace "${var.prefix}" --dry-run=client -o yaml | kubectl apply -f -
+
+    REGION="${data.aws_region.current.name}"
+    MYSQL_ROOT=$(aws ssm get-parameter --region "$REGION" --name "/${var.prefix}/mysql_root_password" --with-decryption --query Parameter.Value --output text)
+    MYSQL_RW=$(aws ssm get-parameter --region "$REGION" --name "/${var.prefix}/mysql_app_rw_password" --with-decryption --query Parameter.Value --output text)
+    MYSQL_RO=$(aws ssm get-parameter --region "$REGION" --name "/${var.prefix}/mysql_app_ro_password" --with-decryption --query Parameter.Value --output text)
+    SECRET_KEY=$(aws ssm get-parameter --region "$REGION" --name "/${var.prefix}/secret_key" --with-decryption --query Parameter.Value --output text)
+
+    kubectl -n "${var.prefix}" create secret generic mysql-secrets \
+      --from-literal=mysql-root-password="$MYSQL_ROOT" \
+      --from-literal=mysql-app-rw-password="$MYSQL_RW" \
+      --from-literal=mysql-app-ro-password="$MYSQL_RO" \
+      --dry-run=client -o yaml | kubectl apply -f -
+
+    kubectl -n "${var.prefix}" create secret generic app-secrets \
+      --from-literal=secret-key="$SECRET_KEY" \
+      --from-literal=db-url="mysql+pymysql://app_rw:$${MYSQL_RW}@mysql:3306/campus" \
+      --dry-run=client -o yaml | kubectl apply -f -
+  EOF
+
   tags = {
     Name = "${var.prefix}-k3s-server-1"
     Role = "control-plane"
   }
+
+  depends_on = [
+    aws_ssm_parameter.mysql_root_password,
+    aws_ssm_parameter.mysql_app_rw_password,
+    aws_ssm_parameter.mysql_app_ro_password,
+    aws_ssm_parameter.app_secret_key
+  ]
 }
 
 resource "aws_instance" "k3s_worker" {
@@ -142,16 +184,34 @@ resource "aws_instance" "k3s_worker" {
   subnet_id              = aws_subnet.public_a.id
   vpc_security_group_ids = [aws_security_group.k3s_nodes.id]
   key_name               = aws_key_pair.k3s.key_name
+  iam_instance_profile   = aws_iam_instance_profile.k3s_node.name
 
   root_block_device {
     volume_size = 30
     volume_type = "gp3"
   }
 
+  user_data = <<-EOF
+    #!/usr/bin/env bash
+    set -euo pipefail
+    apt-get update -y
+    apt-get install -y curl unzip
+    curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "/tmp/awscliv2.zip"
+    unzip -q /tmp/awscliv2.zip -d /tmp
+    /tmp/aws/install
+    rm -rf /tmp/aws /tmp/awscliv2.zip
+
+    SERVER_URL="https://${aws_instance.k3s_server.private_ip}:6443"
+    until curl -ksf "$${SERVER_URL}/ping" >/dev/null 2>&1; do sleep 5; done
+    curl -sfL https://get.k3s.io | K3S_URL="$${SERVER_URL}" K3S_TOKEN="${random_password.k3s_token.result}" sh -
+  EOF
+
   tags = {
     Name = "${var.prefix}-k3s-worker-1"
     Role = "worker"
   }
+
+  depends_on = [aws_instance.k3s_server]
 }
 
 resource "aws_s3_bucket" "uploads" {
@@ -170,6 +230,14 @@ resource "aws_s3_bucket_public_access_block" "uploads" {
 resource "aws_s3_bucket" "backups" {
   bucket        = "${var.prefix}-mysql-backups"
   force_destroy = true
+}
+
+resource "aws_s3_bucket_public_access_block" "backups" {
+  bucket                  = aws_s3_bucket.backups.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "backups_retention" {
