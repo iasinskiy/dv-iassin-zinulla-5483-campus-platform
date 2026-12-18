@@ -40,7 +40,7 @@ flowchart LR
 
 [Dashboard JSON](deploy/k8s/monitoring/bike-sharing-red.json) ·
 [Monitoring and log queries](deploy/k8s/README.md#monitoring-and-alerts) ·
-[Architecture decisions](docs/adr/) · [Project report](REPORT.md)
+[Architecture decisions](docs/adr/) · [Project report](REPORT.md) · [Final report (Markdown)](docs/FINAL-REPORT.md) · [Final report (PDF)](docs/FINAL-REPORT.pdf)
 
 ## Run locally
 
