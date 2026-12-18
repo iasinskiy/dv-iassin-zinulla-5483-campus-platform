@@ -40,7 +40,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
     env:
       NAMESPACE: dv-iassin-zinulla-5483
       INSTANCE_ID: ${{ vars.K3S_CONTROL_PLANE_INSTANCE_ID }}
@@ -168,12 +167,12 @@ jobs:
           SCRIPT
           jq -n --rawfile command "$script" '{commands: [$command], executionTimeout: ["900"]}' > "$RUNNER_TEMP/ssm-parameters.json"
 
-      - name: Assume AWS deploy role
+      - name: Configure AWS credentials
         if: steps.target.outputs.mode != ''
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          role-session-name: github-cd-${{ github.run_id }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: eu-central-1
 
       - name: Run deployment on the k3s control plane
