@@ -29,7 +29,7 @@ The project runs the Bike sharing FastAPI service for campus bicycle inventory, 
 | hpa_cpu_target | 70% | [HPA](../deploy/k8s/app-deployment-hpa.yaml) |
 | alert_error_rate_pct | 4% | [Alert rules](../deploy/k8s/monitoring/alert-rules.yml) |
 | alert_p95_ms | 800 ms | Alert rules (0.8 seconds) |
-| backup_cron_utc | 38 3 * * * | [CronJob](../deploy/k8s/mysql-backup.yaml), Etc/UTC |
+| backup_cron_utc | `38 3 * * *` | [CronJob](../deploy/k8s/mysql-backup.yaml), Etc/UTC |
 | backup_retention_days | 14 | Terraform S3 lifecycle |
 
 ## 1. Architecture
@@ -151,11 +151,15 @@ kubectl -n "$ns" get hpa bike-sharing-hpa -w
 # Separate terminal: hey -z 3m -c 30 http://$INGRESS_HOST/api/bikes
 ```
 
-HPA: record CPU and replicas before, during and after load; Fig. 06 establishes two available replicas, without observed scale-up. Node failure: continuously probe readiness, cordon and drain the worker, verify app pods rescheduled and uncordon. Rolling update: run continuous HTTP checks during a SHA deployment and record failed requests and rollout status, then execute `kubectl rollout undo` and recheck. The [runbook](../README.md#hpa-and-worker-drain) specifies the full drill. The single MySQL local disk means control-plane failure is not covered by application redundancy.
+HPA: record CPU and replicas before, during and after load; Fig. 06 establishes two available replicas and Fig. 13 captures five Running app pods. The load command, CPU reading and HPA watch output were not retained; capture them together with the subsequent scale-down for a complete HPA drill. Node failure: continuously probe readiness, cordon and drain the worker, verify app pods rescheduled and uncordon. Rolling update: run continuous HTTP checks during a SHA deployment and record failed requests and rollout status, then execute `kubectl rollout undo` and recheck. The [runbook](../README.md#hpa-and-worker-drain) specifies the full drill. The single MySQL local disk limits recovery from control-plane failure.
+
+![Figure 13. Application scaled to five pods](screenshots/13-hpa-autoscaling.png)
+
+**Figure 13.** Five bike-sharing-app pods are 1/1 Ready and Running with zero restarts. Together with Fig. 06 (two replicas) and the HPA manifest (2 minimum, 5 maximum, CPU 70%), this records the observed scale-out to five. The screenshot contains pod inventory only. CPU utilization, MINPODS and HPA status are not visible in this capture.
 
 ![Figure 03. Health endpoints and k3s inventory](screenshots/03-endpoints-and-k3s.png)
 
-**Figure 03.** HTTP 200 from health and readiness, including db=true and storage=true; k3s v1.37.4+k3s1 reports both nodes Ready. Two app pods and MySQL, Alloy, Grafana, Loki, exporters and Prometheus are Running with zero restarts in this capture.
+**Figure 03.** The root response contains application HTML. The visible HTTP 200 status lines are for /healthz and /readyz, including db=true and storage=true; k3s v1.37.4+k3s1 reports both nodes Ready. Two app pods and MySQL, Alloy, Grafana, Loki, exporters and Prometheus are Running with zero restarts in this capture.
 
 ![Figure 04. Bike sharing application](screenshots/04-app-web-ui.png)
 
@@ -272,9 +276,11 @@ kubectl -n dv-iassin-zinulla-5483 rollout undo deployment/bike-sharing-app
 kubectl -n dv-iassin-zinulla-5483 rollout status deployment/bike-sharing-app
 ```
 
-Follow with health checks; rollback proof is pending.
+![Figure 12. Kubernetes rollout history and rollback](screenshots/12-k8s-rollback.png)
 
-Cloud authentication limitation: after PR #11, the deployed cd.yml uses AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY from GitHub Secrets, rather than the OIDC approach still described in README. There is no evidence these are short-lived Learner Lab credentials. This does not fulfill the no-long-lived-CI-keys criterion. Workloads separately use the EC2 role with temporary credentials.
+**Figure 12.** Rollout history lists revisions 1, 2 and 3. The Deployment reports rolled back, waits for replacement replicas and finishes with successfully rolled out. This confirms a completed Kubernetes rollback. Continuous HTTP checks during a rolling update and a separate post-rollback endpoint capture are outstanding.
+
+Cloud authentication limitation: after PR #11, cd.yml uses static AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY from GitHub Secrets. The operator identifies the IAM principal as `dv-iassin-zinulla-5483-gh-cd`, with the minimal inline `ssm-deploy` policy for SSM deployment. The user and policy are external to Terraform and were not independently captured. The README describes the intended OIDC setup. Static credentials leave the course federation criterion unmet. Workloads use the EC2 role with temporary credentials. Revoke the CD keys and remove the GitHub secrets when the stand is retired (see the appendix).
 
 ## 13. Infrastructure as code
 
@@ -331,4 +337,90 @@ Teardown status: no terraform destroy output, date or billing/budget screenshot 
 
 The hardest integration was fitting the application, self-hosted database, monitoring and logs onto a two-node cloud cluster while preserving reliable deployment and secret delivery. Resource limits and local persistent storage make the footprint predictable, and the separation between Terraform provisioning, Kustomize workloads and SSM-driven CD provides repeatable deployment steps. The successful main and tag pipelines, running nodes, readiness, dashboards and backup artifact establish the core working system.
 
-With more time, priority would be narrowing SSH/API exposure and switching CD to OIDC, followed by moving database hosting into a genuinely private network and improving control-plane/data availability. The final assessment still requires live HPA, drain, rolling update/rollback, least-privilege and password rejection, restore, rotation, deliberate alert and request_id demonstrations. Remaining submission items are the three Releases, final tag, approved-environment evidence, saved cost estimate, teardown/reprovision proof and the 3–5 minute demo video linked in README. These are outstanding evidence or implementation gaps, so full rubric credit cannot yet be claimed. The README provides architecture, deploy and rollback instructions, dashboard links and four ADRs; the recorded cloud evidence supports preparation for the seven-minute presentation and oral defence.
+With more time, priority would be narrowing SSH/API exposure and switching CD to OIDC, followed by moving database hosting into a genuinely private network and improving control-plane/data availability. The final assessment still requires a recorded HPA CPU/load time series, worker drain, zero-error rolling update, least-privilege and password rejection, restore, rotation, deliberate alert and request_id demonstrations. Figures 12 and 13 establish completed rollback and five running application pods. Remaining submission items are the three Releases, final tag, approved-environment evidence, saved cost estimate, teardown/reprovision proof and the 3–5 minute demo video linked in README. These are outstanding evidence or implementation gaps, so full rubric credit cannot yet be claimed. The README provides architecture, deploy and rollback instructions, dashboard links and four ADRs; the recorded cloud evidence supports preparation for the seven-minute presentation and oral defence.
+
+
+## Known Limitations & Evidence Status Matrix
+
+The thirteen rows below follow the grading rubric (20 report points). Implementation links and recorded screenshots establish the current evidence. Remaining checks are reproduction steps to run on the authorized cloud stand or an isolated test environment. No numerical grade is claimed. Presentation (8 points) and defence (12 points) are assessed separately.
+
+| Rubric area (max.) | Recorded or implemented | Remaining evidence / deviation |
+| --- | --- | --- |
+| 1. Linux operations (1) | Strict-mode ops scripts, automated bootstrap, backup schedule; Figs. 01, 03, 08 | Scheduled Job history (section 2). |
+| 2. Git workflow (1.5) | PR history, Conventional Commits, CHANGELOG, Fig. 11 | Protection settings, issue/review links, three Releases, final tag and full Gitleaks output. |
+| 3. Cloud/network (1.5) | Variant VPC and SG in Terraform, running EC2 (Fig. 02), instance profile | Public SSH/API, DB host in public subnet, failed external 3306 test and STS role output (section 4). |
+| 4. Docker/registry (1.5) | Multi-stage non-root image, SHA and release paths; Fig. 04 | GHCR differs from required ECR; registry listing, image size, runtime UID and Compose check (section 5). |
+| 5. Orchestration (2.5) | Two nodes, health, probes, limits, PVC, five pods and completed rollback (Figs. 03, 06, 12, 13) | Full resource inventory, HPA watch/load/scale-down, worker drain and zero-error rolling update (section 6). |
+| 6. Database (2) | MySQL roles and validate_password configured, backup stored (Fig. 08) | Negative privilege/password tests, scheduled run and restore comparison (section 7 and below). |
+| 7. Secrets (1.5) | SecureString and bootstrap sync; instance role | Masked inventory, rotation and image/history checks (section 8). |
+| 8. Security gates (1.5) | Blocking jobs; Fig. 09 | Blocked PR and corrective run; accepted scan exceptions (section 9). |
+| 9. Monitoring (1.5) | RED/health and resource dashboards (Figs. 05, 06); four rules | Targets and intentionally firing alert (section 10). |
+| 10. Logging (1) | Alloy/Loki, seven-day retention; Fig. 07 | Exact request_id trace result (section 11). |
+| 11. CI/CD (2) | Main and tag deploy (Figs. 09, 10); rollback (Fig. 12) | Static IAM keys, PR-run and Production reviewer evidence. |
+| 12. IaC (1.5) | Network, EC2, IAM, S3, lifecycle and SSM; Fig. 01 | ECR missing; clean plan and destroy/apply proof (section 13). |
+| 13. Docs/portfolio (1) | README runbook, architecture, four ADRs, cost assumptions, this report | Saved calculator estimate, teardown record, linked 3–5 minute demo. |
+
+### CD authentication and key retirement
+
+The current workflow is configured with GitHub Secrets for the IAM user `dv-iassin-zinulla-5483-gh-cd`. According to the operator, its inline `ssm-deploy` policy is limited to deployment actions; inspect it before claiming least privilege. Expected scope is `ssm:SendCommand` for the control-plane instance and AWS-RunShellScript, plus `ssm:GetCommandInvocation` for status polling. After the final deployment and evidence collection, use an authorized administrative AWS profile to verify and revoke its keys, then remove the GitHub Secrets. For future deployments, use the OIDC procedure in README and verify a successful identity assumption. These commands are for reproduction; key deletion has not been executed.
+
+```bash
+user=dv-iassin-zinulla-5483-gh-cd
+aws iam get-user-policy --user-name "$user" \
+  --policy-name ssm-deploy
+aws iam list-access-keys --user-name "$user"
+# After retiring the stand, repeat for each listed access key:
+aws iam delete-access-key --user-name "$user" \
+  --access-key-id "$RETIRED_ACCESS_KEY_ID"
+gh secret delete AWS_ACCESS_KEY_ID
+gh secret delete AWS_SECRET_ACCESS_KEY
+```
+
+### Release history
+
+Only `v0.1.0` is present in the audited Git history (Fig. 11); 0.2.0 is the application version embedded via ConfigMap. It does not constitute a second Git tag or published GitHub Release. After verifying main has a successful SHA image build, the next release can be created from the repository root. Review the production deployment, then publish the Release with the corresponding changelog. Repeat on an appropriate later commit for the third release, `v1.0.0`. Actual release creation and required approval evidence remain pending.
+
+```bash
+git switch main
+git pull --ff-only
+git tag v0.2.0 && git push origin v0.2.0
+# After the v0.2.0 release deployment succeeds:
+gh release create v0.2.0 --verify-tag --generate-notes
+```
+
+### MySQL restore verification
+
+Figure 08 establishes that the manual gzip dump exists in the S3 backups bucket. The import and recovered data were not captured. The following Bash commands on the control plane download the exact captured object, verify compression, unpack it and test restoration into a new disposable schema on MySQL 8.4.6. The CronJob dump targets a single database without `--databases`, so the SQL can be imported into the selected test schema. Check the archive uses no explicit database-selection or creation statements before importing. The canonical production recovery procedure is [ops/restore.sh](../ops/restore.sh) and [README](../README.md#back-up-and-restore-mysql); production traffic must be paused if restoring to campus.
+
+```bash
+set -euo pipefail
+ns=dv-iassin-zinulla-5483
+export AWS_DEFAULT_REGION=eu-central-1
+bucket=dv-iassin-zinulla-5483-backups
+key=mysql/mysql-campus-manual-backup-test.sql.gz
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+aws s3 cp "s3://$bucket/$key" "$work/backup.sql.gz"
+gzip -t "$work/backup.sql.gz"
+gunzip -c "$work/backup.sql.gz" > "$work/backup.sql"
+# Abort if this archive explicitly selects or creates a database.
+if grep -Ei '^([[:space:]]*USE|CREATE DATABASE)' \
+  "$work/backup.sql"; then exit 1; fi
+mysql_root() {
+  kubectl -n "$ns" exec -i mysql-0 -- sh -ec \
+    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root "$@"' sh "$@"
+}
+schema="campus_restore_$(date -u +%Y%m%d%H%M%S)"
+mysql_root -e "CREATE DATABASE $schema"
+mysql_root "$schema" -e "SHOW TABLES"
+mysql_root "$schema" < "$work/backup.sql"
+mysql_root "$schema" -e \
+  'SHOW TABLES; SELECT COUNT(*) AS restored_rows FROM items;
+   SELECT id,title,station,status FROM items ORDER BY id LIMIT 10;'
+```
+
+Save the query output and compare it with known records at backup time (or capture the restored count, delete a known row in this disposable schema, re-import the same dump and verify the row returns). An empty archive can validate schema reconstruction but cannot demonstrate record recovery. After preserving evidence, remove only the disposable test schema (`mysql_root -e "DROP DATABASE $schema"`). If the 14-day lifecycle has expired the screenshot's object, use a fresh manual CronJob backup with known test data and record its key and before/after queries.
+
+### Defence and submission checklist
+
+Record the 3–5 minute video showing application URL, deployment pipeline, Grafana dashboard and one Loki request query. Keep the architecture diagram readable and prepare a seven-minute presentation and eight-minute oral defence. Before submission, freeze the verified final commit with the required `final` tag, link the demo in README and record the shutdown/reprovision state. The source documents for this report are the course report template (sections 0–16), assignment requirements (section 5) and grading rubric (areas 1–13).
